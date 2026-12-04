@@ -31,7 +31,7 @@
 > |---|---|---|
 > | [bggRGjQaUbCoE/PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) | 主体功能（上游官方） | `2.2.1` / `217fb54f5` |
 > | [AritxOnly/Hyper-PiliPlus](https://github.com/AritxOnly/Hyper-PiliPlus) | Hyper UI 定制（Miuix 组件、柔光玻璃底栏、共享转场） | `0d08dd25b` |
-> | [nishuodedui1145-del/PiliPlus](https://github.com/nishuodedui1145-del/PiliPlus) | BTR 多 Range 并发加速 | `e133cd90f` |
+> | [MrTangLuyao/Bilibili-thread-ripper](https://github.com/MrTangLuyao/Bilibili-thread-ripper) | BTR 多 Range 并发加速（Dart 本地代理独立移植，早期底座源自 `nishuodedui1145-del/PiliPlus`，现直接跟进原上游） | `v2026.12.1.1` / `8e7e7e6` |
 >
 > 想要官方版本、官方功能说明与官方更新，请前往 **[上游仓库](https://github.com/bggRGjQaUbCoE/PiliPlus)**。
 
@@ -41,8 +41,8 @@
 
 | 项目 | 值 |
 |---|---|
-| 版本名 | `2.2.1.0`（四段式：上游三段 + 本分支修订号） |
-| versionCode | `20200100` |
+| 版本名 | `2.2.1.3`（四段式：上游三段 + 本分支修订号） |
+| versionCode | `20200103` |
 | 包名 | `com.aritxonly.hyperpiliplus.btr` |
 | 应用名 | PiliPlus BTR |
 | 基于上游 | PiliPlus `2.2.1` |
@@ -86,7 +86,9 @@ mpv ──▶ 127.0.0.1:<随机端口>/media ──▶ BtrProxyServer ──▶ 
 | 特性 | 说明 |
 |---|---|
 | **多 Range 并发** | 按实测每连接速度**反推**并发数（不是"先开满"），带在途连接硬上限 |
-| **CDN 候选池** | 大陆 / 海外分组，粘性优选节点，死节点拉黑，坏节点自动剔除 |
+| **Range 内存 LRU 缓存** | 本地代理内存缓存已下载分片（默认 64 MB，支持开关），往回拖动进度条直接命中免重下（对齐上游 `#76`） |
+| **音频加速独立开关** | 可单独关闭音频代理，仅加速视频流（对齐上游 `2026.11.15.1`） |
+| **CDN 候选池 & 自定义节点** | 大陆 / 海外 / 自定义分组（`isRelayUrl` 跳过中继、纯 Akamai 回退合成），粘性优选与死节点拉黑 |
 | **CDN 自动竞速** | 进视频后后台竞速候选节点（6 × 64KB，预算 800ms），结果缓存 5 分钟 |
 | **sidx 分段索引规划** | 起播后台预取 256 KiB 解析 init+sidx，按媒体分段边界对齐切分 |
 | **跨节点长度一致性校验** | 不同节点返回的文件总长度不一致即终止换路线，绝不混拼 |
@@ -110,7 +112,7 @@ mpv ──▶ 127.0.0.1:<随机端口>/media ──▶ BtrProxyServer ──▶ 
 
 因为包名带 `.btr` 后缀，**可以和你已安装的官方 PiliPlus 共存**。同包名历史版本可直接覆盖升级（签名一致）。
 
-> **关于应用内「检查更新」**：这个版本里它还指向 Hyper-PiliPlus 上游仓库，不是本仓库——所以**收不到本仓库的更新提示**，有时还会提示「已是最新版本」。要更新请直接看 [Releases](../../releases) 页面，或点仓库右上角 Watch → Custom → Releases 订阅通知。这个指向会在下个版本修正。
+> **关于应用内「检查更新」**：自 `v2.2.1.3` 起已修正指向本仓库 `SednaMi/piliplus-merge`，后续可直接在 App 内检测并获取本仓库的新版本更新。
 
 <br/>
 
@@ -119,7 +121,10 @@ mpv ──▶ 127.0.0.1:<随机端口>/media ──▶ BtrProxyServer ──▶ 
 1. `我的 → 右上齿轮 → 音视频设置`
    - **BTR 多线程加速** —— 总开关（默认关，需要手动打开）
    - **BTR 并发上限** —— 4 / 8 / 16 / 32 / 64（默认 8）
-   - **BTR 节点分组** —— 自动 / 大陆 / 海外
+   - **BTR 节点分组** —— 自动 / 大陆 / 海外 / 自定义
+   - **BTR 自定义节点** —— 自定义 B 站合法媒体域名（最多 32 个，仅在「自定义」分组生效）
+   - **BTR 音频加速** —— 独立开关（默认开；关闭后仅加速视频）
+   - **BTR Range 内存缓存** —— 64 MB LRU 缓存（默认开；回拖进度条免重下）
    - **BTR CDN 自动竞速** —— 进视频后自动选最快节点（默认开）
 2. 建议把 **缓冲大小** 从 4 调到 **32**、**缓冲时长** 调到 **60** —— 线路抖动时缓冲比并发更能救体感。
 3. 播放页右上 `⋮ → BTR 快设` 可查看当前最优节点、竞速时间与实测速度，可「立即重新竞速」。
