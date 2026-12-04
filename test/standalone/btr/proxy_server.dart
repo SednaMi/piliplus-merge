@@ -80,7 +80,15 @@ class BtrProxyServer {
   int _lastRequestTimestamp = 0;
 
   final CdnRacer racer = CdnRacer();
+  final BtrRangeCache rangeCache = BtrRangeCache();
+  bool rangeCacheEnabled = true;
   List<String> cdnCandidates = const [];
+  List<String> customCdnHosts = const [];
+
+  /// 从原始设置文本解析并更新自定义 CDN 节点列表（自动校验与去重）。
+  void setCustomCdnHostsRaw(String raw) {
+    customCdnHosts = RangeCore.parseCustomCdnHosts(raw);
+  }
   bool cdnRaceEnabled = true;
   String? lastSampleUrl;
   String? lastGroup;
@@ -404,6 +412,7 @@ class BtrProxyServer {
     _rangeUnsupportedUrls.clear();
     _downloaderCache.clear();
     _totalLengthCache.clear();
+    rangeCache.clear();
     SidxCache.clear();
     _sidxPrefetchFailedExpiry.clear();
     _lastConfiguredConcurrency = null;
@@ -708,8 +717,10 @@ class BtrProxyServer {
           preferredGroup: switch (groupParam) {
             'mainland' => CdnGroup.mainland,
             'overseas' => CdnGroup.overseas,
+            'custom' => CdnGroup.custom,
             _ => null,
           },
+          customHosts: customCdnHosts,
           videoBitrateBytesPerSec:
               (kind == 'video') ? currentVideoBitrateBytesPerSec : null,
           kind: kind,
@@ -959,6 +970,170 @@ class BtrProxyServer {
       }
       if (totalLength != null && requestedEnd != null && requestedEnd >= totalLength) {
         requestedEnd = totalLength - 1;
+      }
+
+      // Range 内存 LRU 缓存命中路径（移植自 MrTangLuyao/Bilibili-thread-ripper #76）：
+      // 往回拖动进度条或重复请求已下载字节时，直接从内存连续下发，跳过首块网络探测；
+      // 完整命中则 0 网络请求直接返回，部分前缀命中则从缓存末尾无缝续传剩余分片。
+      final cacheHit = rangeCacheEnabled
+          ? rangeCache.getContiguousPrefix(urlKey, start, requestedEnd)
+          : null;
+      if (cacheHit != null) {
+        totalLength = cacheHit.total;
+        _totalLengthCache[targetUrl] = cacheHit.total;
+        final cachedEffectiveEnd = requestedEnd != null
+            ? min(requestedEnd, cacheHit.total - 1)
+            : cacheHit.total - 1;
+
+        request.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+        request.response.headers.set(HttpHeaders.contentTypeHeader, 'video/mp4');
+        if (httpRange != null) {
+          request.response.statusCode = HttpStatus.partialContent;
+          request.response.headers.set(
+            HttpHeaders.contentRangeHeader,
+            'bytes $start-$cachedEffectiveEnd/${cacheHit.total}',
+          );
+          request.response.headers.set(
+            HttpHeaders.contentLengthHeader,
+            cachedEffectiveEnd - start + 1,
+          );
+        } else {
+          request.response.statusCode = HttpStatus.ok;
+          request.response.headers.set(
+            HttpHeaders.contentLengthHeader,
+            cacheHit.total,
+          );
+        }
+
+        for (final cachedChunk in cacheHit.chunks) {
+          token.throwIfCancelled();
+          if (sinkErrored ||
+              sinkClosed ||
+              _terminatedResponses[request.response] == true) {
+            return;
+          }
+          try {
+            request.response.add(cachedChunk);
+            await request.response.flush();
+            onFirstBytesSent();
+          } catch (e) {
+            sinkErrored = true;
+            BtrLog.log(
+              '[BTR] 下游写入冲突(已防御): 场景=Range缓存分块写入抛错: ${BtrLog.redact(e)}',
+            );
+            rethrow;
+          }
+        }
+
+        final hitBytesLen = cacheHit.end - start + 1;
+        BtrLog.rateLimitedLog(
+          'range_cache_hit_$kind',
+          '[BTR] Range 缓存命中($kind): bytes=$start-${cacheHit.end}/${cacheHit.total} '
+          '(${(hitBytesLen / 1024).toStringAsFixed(0)} KiB, '
+          '${cacheHit.end >= cachedEffectiveEnd ? "完整命中" : "前缀命中续传"})',
+        );
+
+        if (cacheHit.end >= cachedEffectiveEnd) {
+          return;
+        }
+
+        var nextResumeOffset = cacheHit.end + 1;
+        Future<void> pendingDownstreamFlush = Future.value();
+        final cachedWinningUrl = pool.stickyUrl ?? pool.anchorUrl ?? targetUrl;
+        final cachedV1 = pool.getSpeed(cachedWinningUrl) ?? 0.0;
+        while (nextResumeOffset <= cachedEffectiveEnd) {
+          token.throwIfCancelled();
+          if (sinkErrored ||
+              sinkClosed ||
+              _terminatedResponses[request.response] == true) {
+            break;
+          }
+          final remainingStart = nextResumeOffset;
+          List<RangePiece>? pieces;
+          final sidx = SidxCache.get(urlKey);
+          if (sidx != null && sidx.segments.isNotEmpty) {
+            final sidxPieces = SidxParser.planSegmentAlignedPieces(
+              sidx.segments,
+              remainingStart,
+              cachedEffectiveEnd,
+              maxPieceBytes: RangeCore.defaultMaxPieceBytes,
+            );
+            if (sidxPieces.isNotEmpty) {
+              pieces = sidxPieces;
+            }
+          }
+          pieces ??= RangeCore.splitRange(
+            remainingStart,
+            cachedEffectiveEnd,
+            maxPieceBytes: RangeCore.defaultMaxPieceBytes,
+          );
+          if (pieces.isEmpty) break;
+
+          final roundConcurrency = pool.isSingleConnectionMode
+              ? 1
+              : (pool.adaptiveConcurrency ?? allocatedThreads);
+          final pieceRound = _SeekRoundHandle();
+          _activeSeekRounds.add(pieceRound);
+          void onParentCancel() => pieceRound.token.cancel(token.reason);
+          token.addListener(onParentCancel);
+
+          try {
+            await downloader.streamPieces(
+              pieces: pieces,
+              pool: pool,
+              token: pieceRound.token,
+              winningUrl: cachedWinningUrl,
+              concurrency: roundConcurrency,
+              maxInFlightSockets: maxSockets,
+              v1Bps: cachedV1,
+              originalThreads: allocatedThreads,
+              kind: kind,
+              onOrderedChunk: (chunk) async {
+                if (pieceRound.token.isCancelled || token.isCancelled) return;
+                if (sinkErrored ||
+                    sinkClosed ||
+                    _terminatedResponses[request.response] == true) {
+                  return;
+                }
+                try {
+                  final chunkStartOffset = nextResumeOffset;
+                  request.response.add(chunk);
+                  nextResumeOffset += chunk.length;
+                  if (rangeCacheEnabled && chunk.isNotEmpty) {
+                    rangeCache.put(urlKey, chunkStartOffset, chunk, cacheHit.total);
+                  }
+                  final flushFuture = request.response.flush();
+                  pendingDownstreamFlush = flushFuture.catchError((_) {});
+                  await flushFuture;
+                  onFirstBytesSent();
+                } catch (e) {
+                  sinkErrored = true;
+                  BtrLog.log(
+                    '[BTR] 下游写入冲突(已防御): 场景=Range缓存续传写入抛错: ${BtrLog.redact(e)}',
+                  );
+                  rethrow;
+                }
+              },
+            );
+            break;
+          } on CancellationException {
+            if (token.isCancelled || !pieceRound.abortedBySeek) {
+              rethrow;
+            }
+            await pendingDownstreamFlush;
+            await _waitSeekSupersedeOrResume(token);
+            token.throwIfCancelled();
+            if (sinkErrored ||
+                sinkClosed ||
+                _terminatedResponses[request.response] == true) {
+              break;
+            }
+          } finally {
+            _activeSeekRounds.remove(pieceRound);
+            token.removeListener(onParentCancel);
+          }
+        }
+        return;
       }
 
       // ⚠️ probeHead 内部要跑"启动测速 + 取首块"，慢网络下可能超过 4~5 秒，
@@ -1224,6 +1399,11 @@ class BtrProxyServer {
           request.response.add(probe.headBytes);
           await request.response.flush();
           onFirstBytesSent();
+          if (rangeCacheEnabled &&
+              totalLength != null &&
+              probe.headBytes.isNotEmpty) {
+            rangeCache.put(urlKey, probe.headStart, probe.headBytes, totalLength);
+          }
         } catch (e) {
           sinkErrored = true;
           BtrLog.log(
@@ -1370,8 +1550,14 @@ class BtrProxyServer {
                   return;
                 }
                 try {
+                  final chunkStartOffset = nextResumeOffset;
                   request.response.add(chunk);
                   nextResumeOffset += chunk.length;
+                  if (rangeCacheEnabled &&
+                      totalLength != null &&
+                      chunk.isNotEmpty) {
+                    rangeCache.put(urlKey, chunkStartOffset, chunk, totalLength);
+                  }
                   final flushFuture = request.response.flush();
                   pendingDownstreamFlush = flushFuture.catchError((_) {});
                   await flushFuture;
@@ -1522,9 +1708,13 @@ class BtrProxyServer {
       BtrLog.log('[BTR] 竞速退避中: 跳过发起后台竞速');
       return;
     }
-    final candidates = cdnCandidates.isNotEmpty
-        ? cdnCandidates
-        : (group == 'overseas' ? CdnPool.overseasHosts : CdnPool.mainlandHosts);
+    final candidates = (group == 'custom' && customCdnHosts.isNotEmpty)
+        ? customCdnHosts
+        : (cdnCandidates.isNotEmpty
+            ? cdnCandidates
+            : (group == 'overseas'
+                ? CdnPool.overseasHosts
+                : CdnPool.mainlandHosts));
 
     final currentGen = _raceGeneration;
     final future = racer.raceThroughput(
@@ -1681,9 +1871,13 @@ class BtrProxyServer {
     }
 
     final group = lastGroup ?? 'auto';
-    final candidates = cdnCandidates.isNotEmpty
-        ? cdnCandidates
-        : (group == 'overseas' ? CdnPool.overseasHosts : CdnPool.mainlandHosts);
+    final candidates = (group == 'custom' && customCdnHosts.isNotEmpty)
+        ? customCdnHosts
+        : (cdnCandidates.isNotEmpty
+            ? cdnCandidates
+            : (group == 'overseas'
+                ? CdnPool.overseasHosts
+                : CdnPool.mainlandHosts));
 
     // 手动竞速合并传入所有活跃 pool 的 bannedHosts
     final bannedHosts = _cdnPoolCache.values

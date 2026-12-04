@@ -787,7 +787,8 @@ class VideoDetailController extends GetxController
     } else if (Pref.btrEnabled) {
       final canProxyVideo = videoUrl != null &&
           (videoUrl!.startsWith('http://') || videoUrl!.startsWith('https://'));
-      final canProxyAudio = audioUrl != null &&
+      final canProxyAudio = Pref.btrAudioAccel &&
+          audioUrl != null &&
           audioUrl!.isNotEmpty &&
           (audioUrl!.startsWith('http://') || audioUrl!.startsWith('https://'));
 
@@ -797,6 +798,8 @@ class VideoDetailController extends GetxController
             .map((e) => e.host!)
             .toList();
         BtrProxyServer.instance.cdnRaceEnabled = Pref.btrCdnRace;
+        BtrProxyServer.instance.rangeCacheEnabled = Pref.btrRangeCache;
+        BtrProxyServer.instance.setCustomCdnHostsRaw(Pref.btrCustomHosts);
         final candidateBws = data.dash?.video
             ?.map((v) => v.bandWidth)
             .whereType<int>()
@@ -823,6 +826,7 @@ class VideoDetailController extends GetxController
               audioUrl!,
               threads: 2,
               kind: 'audio',
+              group: Pref.btrGroup,
             )
           : audioUrl;
       dataSource = NetworkSource(

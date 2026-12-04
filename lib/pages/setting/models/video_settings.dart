@@ -79,9 +79,51 @@ List<SettingsModel> get videoSettings => [
     getSubtitle: () => switch (Pref.btrGroup) {
       'mainland' => '当前：固定用大陆节点（对应官方「大陆 CDN」模式）',
       'overseas' => '当前：固定用海外节点（对应官方「海外 CDN」模式）',
+      'custom' => () {
+        final count = RangeCore.parseCustomCdnHosts(Pref.btrCustomHosts).length;
+        return count > 0
+            ? '当前：自定义节点（已配置 $count 个有效节点，对应官方「自定义 CDN」模式）'
+            : '当前：自定义节点（未配置有效节点，将回退至大陆节点）';
+      }(),
       _ => '当前：自动 —— 起播时两组各测一批，选快的一组（官方无此项，本移植新增）',
     },
     onTap: _showBtrGroupDialog,
+  ),
+  NormalModel(
+    title: 'BTR 自定义节点',
+    leading: const Icon(Icons.edit_note_outlined),
+    getSubtitle: () {
+      final hosts = RangeCore.parseCustomCdnHosts(Pref.btrCustomHosts);
+      if (hosts.isEmpty) {
+        return '未配置。切换到「自定义节点」分组时生效（仅允许 B 站媒体域名，防止签名外泄）';
+      }
+      final preview = hosts.take(2).join(', ');
+      final suffix = hosts.length > 2 ? ' 等 ${hosts.length} 个' : '';
+      return '已配置：$preview$suffix';
+    },
+    onTap: _showBtrCustomHostsDialog,
+  ),
+  SwitchModel(
+    title: 'BTR 音频加速',
+    subtitle: '关闭后仅加速视频，音频流直接走原生连接（对应上游 2026.11.15.1）',
+    leading: const Icon(Icons.audiotrack_outlined),
+    setKey: SettingBoxKey.btrAudioAccel,
+    defaultVal: true,
+    onChanged: (_) => SmartDialog.showToast('下次进入视频生效'),
+  ),
+  SwitchModel(
+    title: 'BTR Range 内存缓存',
+    subtitle: '在内存中保留已下载分片（上限 64MB LRU），往回拖动进度条时直接命中免重下（对应上游 #76）',
+    leading: const Icon(Icons.memory_outlined),
+    setKey: SettingBoxKey.btrRangeCache,
+    defaultVal: true,
+    needReboot: false,
+    onChanged: (value) {
+      BtrProxyServer.instance.rangeCacheEnabled = value;
+      if (!value) {
+        BtrProxyServer.instance.rangeCache.clear();
+      }
+    },
   ),
   SwitchModel(
     title: 'BTR CDN 自动竞速',
@@ -666,7 +708,7 @@ Future<void> _showBtrConcurrencyDialog(
   }
 }
 
-/// BTR 节点分组（保守借鉴官方「CDN 模式」：大陆 / 海外；另加「自动」为本移植新增）
+/// BTR 节点分组（对齐官方「CDN 模式」：大陆 / 海外 / 自定义；另加「自动」为本移植新增）
 Future<void> _showBtrGroupDialog(
   BuildContext context,
   VoidCallback setState,
@@ -680,6 +722,7 @@ Future<void> _showBtrGroupDialog(
         ('auto', '自动（起播测速后选快的一组，推荐）'),
         ('mainland', '大陆节点（官方默认模式）'),
         ('overseas', '海外节点（接近大陆网络差时用）'),
+        ('custom', '自定义节点（使用下方配置的 BTR 自定义节点）'),
       ],
     ),
   );
@@ -687,4 +730,66 @@ Future<void> _showBtrGroupDialog(
     await GStorage.setting.put(SettingBoxKey.btrGroup, res);
     setState();
   }
+}
+
+Future<void> _showBtrCustomHostsDialog(
+  BuildContext context,
+  VoidCallback setState,
+) async {
+  final controller = TextEditingController(text: Pref.btrCustomHosts);
+  final saved = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('BTR 自定义节点'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            '每行一个或用逗号分隔合法的 B 站 CDN 域名（如 upos-sz-mirrorali.bilivideo.com），最多 32 个。非 B 站媒体域名会被自动忽略。',
+            style: TextStyle(fontSize: 12),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: controller,
+            maxLines: 5,
+            minLines: 3,
+            decoration: const InputDecoration(
+              border: OutlineInputBorder(),
+              hintText:
+                  'upos-sz-mirroraliov.bilivideo.com\nupos-sz-mirrorcosov.bilivideo.com',
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('取消'),
+        ),
+        TextButton(
+          onPressed: () {
+            controller.clear();
+            Navigator.of(context).pop(true);
+          },
+          child: const Text('清空'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(true),
+          child: const Text('保存'),
+        ),
+      ],
+    ),
+  );
+  if (saved == true) {
+    final normalized = RangeCore.parseCustomCdnHosts(controller.text);
+    final value = normalized.join('\n');
+    await GStorage.setting.put(SettingBoxKey.btrCustomHosts, value);
+    BtrProxyServer.instance.customCdnHosts = normalized;
+    SmartDialog.showToast(
+      normalized.isEmpty ? '已清空自定义节点' : '已保存 ${normalized.length} 个有效节点',
+    );
+    setState();
+  }
+  controller.dispose();
 }

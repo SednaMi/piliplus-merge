@@ -141,10 +141,11 @@ class CdnBanList {
   }
 }
 
-/// CDN 节点分组类型（对齐官方 cdn-resolver.js 的 mainland 与 overseas 模式）
+/// CDN 节点分组类型（对齐官方 cdn-resolver.js 的 mainland / overseas / custom 模式）
 enum CdnGroup {
   mainland,
   overseas,
+  custom,
 }
 
 /// CDN 节点池与调度器（对应 BTR 的 cdn-resolver.js）
@@ -159,8 +160,11 @@ class CdnPool {
   final CdnBanList banList;
 
   /// 用户在设置/快捷面板里手动指定的节点分组（null = 按实测自动选组）。
-  /// 对应官方插件的「CDN 模式」（大陆 / 海外）。手动指定时不再自动选组。
+  /// 对应官方插件的「CDN 模式」（大陆 / 海外 / 自定义）。手动指定时不再自动选组。
   final CdnGroup? preferredGroup;
+
+  /// 用户手动配置的自定义 CDN 节点列表（已通过 RangeCore.normalizeCdnHost 校验）。
+  final List<String> customHosts;
 
   final Map<String, CdnNodeHealth> _health = {};
   final Set<String> _deadUrls = {};
@@ -182,6 +186,7 @@ class CdnPool {
 
   late final List<String> _mainlandCandidateUrls;
   late final List<String> _overseasCandidateUrls;
+  late final List<String> _customCandidateUrls;
   late final List<String> _anchorCandidateUrls;
   late final List<String> _allFallbackUrls;
 
@@ -547,6 +552,9 @@ class CdnPool {
     if (g == null) return false;
     final host = CdnBanList.hostOf(url);
     if (host.isEmpty) return false;
+    if (g == CdnGroup.custom) {
+      return customHosts.isNotEmpty && !customHosts.contains(host);
+    }
     final isOverseas = _isOverseasHost(host);
     return g == CdnGroup.overseas ? !isOverseas : isOverseas;
   }
@@ -676,16 +684,29 @@ class CdnPool {
 
   final double? _initialVideoBitrateBytesPerSec;
 
+  List<String> get customProbeCandidates {
+    final seen = <String>{};
+    return _customCandidateUrls.where(seen.add).take(4).toList();
+  }
+
   CdnPool({
     required this.originalUrls,
     CdnBanList? banList,
     this.videoBitrateBytesPerSec,
     this.preferredGroup,
+    List<String> customHosts = const [],
     this.kind = 'video',
   })  : banList = banList ?? CdnBanList(),
+        customHosts = customHosts
+            .map(RangeCore.normalizeCdnHost)
+            .where((h) => h.isNotEmpty)
+            .toSet()
+            .toList(),
         _initialVideoBitrateBytesPerSec = videoBitrateBytesPerSec {
     if (preferredGroup != null) {
-      _activeGroup = preferredGroup!;
+      _activeGroup = (preferredGroup == CdnGroup.custom && this.customHosts.isEmpty)
+          ? CdnGroup.mainland
+          : preferredGroup!;
       _groupDecided = true;
     }
     if (videoBitrateBytesPerSec == null) {
@@ -876,13 +897,33 @@ class CdnPool {
     }
   }
 
-  /// 初始化候选池：按大陆组、海外组、锚点候选分别构建，并生成全量 19 节点最低兜底池
+  /// 判断是否为 P2P / 边缘中继节点（mcdn / mountaintoys 等）。
+  /// 对齐 MrTangLuyao/Bilibili-thread-ripper cdn-resolver.js:34-42：
+  /// 中继地址带有独立路径和签名，换到普通 upos 节点必被拒，不得用作合成 donor。
+  static bool isRelayUrl(String url) {
+    try {
+      final uri = Uri.parse(url);
+      final host = uri.host.toLowerCase();
+      final path = uri.path.toLowerCase();
+      final os = (uri.queryParameters['os'] ?? '').toLowerCase();
+      return RegExp(r'(?:^|\.)mcdn\.').hasMatch(host) ||
+          path.startsWith('/v1/resource/') ||
+          os == 'mcdn';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 初始化候选池：按大陆组、海外组、自定义组、锚点候选分别构建，并生成全量节点最低兜底池
   void _initCandidatePools() {
     final seenMainland = <String>{};
     final mainlandList = <String>[];
 
     final seenOverseas = <String>{};
     final overseasList = <String>[];
+
+    final seenCustom = <String>{};
+    final customList = <String>[];
 
     final seenAnchor = <String>{};
     final anchorList = <String>[];
@@ -891,6 +932,9 @@ class CdnPool {
       if (u == null || u.isEmpty) return;
       if (!RangeCore.isBilibiliMediaUrl(u)) return;
       final host = CdnBanList.hostOf(u);
+      if (customHosts.contains(host)) {
+        if (seenCustom.add(u)) customList.add(u);
+      }
       if (RangeCore.mainlandHosts.contains(host)) {
         if (seenMainland.add(u)) mainlandList.add(u);
       } else if (_isOverseasHost(host)) {
@@ -905,41 +949,78 @@ class CdnPool {
       addUrl(url);
     }
 
-    // 2. 寻找非 Akamai 的 donor 模版合成两组候选节点
-    final donor = originalUrls.firstWhere(
-      (u) => !isAkamaiUrl(u) && RangeCore.isBilibiliMediaUrl(u),
+    // 2. 对齐 MrTangLuyao cdn-resolver.js:84-99：
+    //    - 仅从非中继（!isRelayUrl）普通地址中选取 donor；
+    //    - 优先选非 Akamai 普通地址作 donor；
+    //    - 若海外账号只下发了 akamaized.net 地址（donor 为空），允许退回用这些 Akamai 普通地址
+    //      作 donor 合成非 Akamai 节点（按节点优先顺序排列，避免单一 403 地址占满前几次尝试）。
+    final ordinary = originalUrls
+        .where((u) => RangeCore.isBilibiliMediaUrl(u) && !isRelayUrl(u))
+        .toList();
+    final donor = ordinary.firstWhere(
+      (u) => !isAkamaiUrl(u),
       orElse: () => '',
     );
+    final fallbackDonors = donor.isEmpty ? ordinary : const <String>[];
 
-    if (donor.isNotEmpty) {
-      try {
-        final donorUri = Uri.parse(donor);
-        final defaultPort = donorUri.scheme == 'http' ? 80 : 443;
-        for (final host in RangeCore.mainlandHosts) {
-          final synthetic =
-              donorUri.replace(host: host, port: defaultPort).toString();
-          if (RangeCore.isBilibiliMediaUrl(synthetic) && seenMainland.add(synthetic)) {
-            mainlandList.add(synthetic);
+    void synthesizeForHosts(
+      Iterable<String> hosts,
+      Set<String> seen,
+      List<String> target, {
+      bool skipAkamaiTarget = true,
+    }) {
+      if (donor.isNotEmpty) {
+        try {
+          final donorUri = Uri.parse(donor);
+          final defaultPort = donorUri.scheme == 'http' ? 80 : 443;
+          for (final host in hosts) {
+            if (skipAkamaiTarget && isAkamaiHost(host)) continue;
+            final synthetic =
+                donorUri.replace(host: host, port: defaultPort).toString();
+            if (RangeCore.isBilibiliMediaUrl(synthetic) && seen.add(synthetic)) {
+              target.add(synthetic);
+            }
+          }
+        } catch (_) {}
+      } else if (fallbackDonors.isNotEmpty) {
+        for (final host in hosts) {
+          if (skipAkamaiTarget && isAkamaiHost(host)) continue;
+          for (final fb in fallbackDonors) {
+            try {
+              final fbUri = Uri.parse(fb);
+              final defaultPort = fbUri.scheme == 'http' ? 80 : 443;
+              final synthetic =
+                  fbUri.replace(host: host, port: defaultPort).toString();
+              if (RangeCore.isBilibiliMediaUrl(synthetic) &&
+                  seen.add(synthetic)) {
+                target.add(synthetic);
+              }
+            } catch (_) {}
           }
         }
-        for (final host in RangeCore.overseasHosts) {
-          // Akamai 鉴权格式与 upos 镜像不兼容，替换 host 合成必然 403，跳过合成（原始 Akamai URL 已在步骤 1 归入海外组）
-          if (isAkamaiHost(host)) continue;
-          final synthetic =
-              donorUri.replace(host: host, port: defaultPort).toString();
-          if (RangeCore.isBilibiliMediaUrl(synthetic) && seenOverseas.add(synthetic)) {
-            overseasList.add(synthetic);
-          }
-        }
-      } catch (_) {}
+      }
+    }
+
+    synthesizeForHosts(RangeCore.mainlandHosts, seenMainland, mainlandList);
+    synthesizeForHosts(RangeCore.overseasHosts, seenOverseas, overseasList);
+    if (customHosts.isNotEmpty) {
+      synthesizeForHosts(
+        customHosts,
+        seenCustom,
+        customList,
+        skipAkamaiTarget: false,
+      );
     }
 
     _mainlandCandidateUrls = mainlandList.isNotEmpty ? mainlandList : originalUrls;
     _overseasCandidateUrls = overseasList.isNotEmpty ? overseasList : originalUrls;
+    _customCandidateUrls = customList.isNotEmpty ? customList : _mainlandCandidateUrls;
     _anchorCandidateUrls = anchorList;
 
-    // 3. 构建全量 19 个节点（最低兜底池，保证任何情况下候选项不为空）
-    _allFallbackUrls = _buildAllFallbackUrls(donor);
+    // 3. 构建全量节点（最低兜底池，保证任何情况下候选项不为空）
+    final effectiveFallbackDonor =
+        donor.isNotEmpty ? donor : (fallbackDonors.isNotEmpty ? fallbackDonors.first : '');
+    _allFallbackUrls = _buildAllFallbackUrls(effectiveFallbackDonor);
   }
 
   /// 构造包含全部 19 个 CDNService 节点的最低兜底池
@@ -980,16 +1061,18 @@ class CdnPool {
   }
 
   List<String> _getMainPoolUrls() {
-    final base = _activeGroup == CdnGroup.mainland
-        ? _mainlandCandidateUrls
-        : _overseasCandidateUrls;
+    final base = switch (_activeGroup) {
+      CdnGroup.custom => _customCandidateUrls,
+      CdnGroup.overseas => _overseasCandidateUrls,
+      CdnGroup.mainland => _mainlandCandidateUrls,
+    };
     // hint 越过分组时不得前置进主池（否则等于绕过分组过滤）
     final hint =
         (_racerHintUrl != null && !_conflictsServedGroup(_racerHintUrl!))
             ? _racerHintUrl
             : null;
     final result = <String>[
-      ..._anchorCandidateUrls,
+      if (_activeGroup != CdnGroup.custom) ..._anchorCandidateUrls,
       ?hint,
       ...base,
     ];
@@ -999,9 +1082,14 @@ class CdnPool {
   }
 
   List<String> _getBackupPoolUrls() {
-    final base = _activeGroup == CdnGroup.mainland
-        ? _overseasCandidateUrls
-        : _mainlandCandidateUrls;
+    final base = switch (_activeGroup) {
+      CdnGroup.custom => <String>[
+          ..._mainlandCandidateUrls,
+          ..._overseasCandidateUrls,
+        ],
+      CdnGroup.mainland => _overseasCandidateUrls,
+      CdnGroup.overseas => _mainlandCandidateUrls,
+    };
     final hint =
         (_racerHintUrl != null && !_conflictsServedGroup(_racerHintUrl!))
             ? _racerHintUrl
@@ -1028,9 +1116,11 @@ class CdnPool {
       final host = anchorHost;
       final belongsToActiveGroup = host != null &&
           host.isNotEmpty &&
-          (_activeGroup == CdnGroup.overseas
-              ? _isOverseasHost(host)
-              : !_isOverseasHost(host));
+          switch (_activeGroup) {
+            CdnGroup.custom => customHosts.contains(host.toLowerCase()),
+            CdnGroup.overseas => _isOverseasHost(host),
+            CdnGroup.mainland => !_isOverseasHost(host),
+          };
       if (!belongsToActiveGroup) {
         return list;
       }
@@ -1306,7 +1396,9 @@ class CdnPool {
     _stickyPeakBps = 0.0;
     _stickyPeakDropStartMs = null;
     hasSpeedTested = false;
-    _activeGroup = preferredGroup ?? CdnGroup.mainland;
+    _activeGroup = (preferredGroup == CdnGroup.custom && customHosts.isEmpty)
+        ? CdnGroup.mainland
+        : (preferredGroup ?? CdnGroup.mainland);
     _groupDecided = preferredGroup != null;
     isSingleConnectionMode = false;
     lastSingleConnectionSpeedBps = 0.0;

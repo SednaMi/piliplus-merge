@@ -1175,7 +1175,7 @@ abstract final class Pref {
   static int get btrConcurrency =>
       _setting.get(SettingBoxKey.btrConcurrency, defaultValue: 8);
 
-  /// BTR 节点分组偏好：'auto'（按实测自动选组，默认）/ 'mainland' / 'overseas'
+  /// BTR 节点分组偏好：'auto'（按实测自动选组，默认）/ 'mainland' / 'overseas' / 'custom'
   /// 对应官方插件的「CDN 模式」（大陆 / 海外 / 自定义）
   static String get btrGroup =>
       _setting.get(SettingBoxKey.btrGroup, defaultValue: 'auto');
@@ -1186,6 +1186,18 @@ abstract final class Pref {
 
   static set btrCdnRace(bool value) =>
       _setting.put(SettingBoxKey.btrCdnRace, value);
+
+  /// BTR 音频加速开关（默认开启；关闭后仅加速视频，音频走原生直连，对应 MrTangLuyao 2026.11.15.1）
+  static bool get btrAudioAccel =>
+      _setting.get(SettingBoxKey.btrAudioAccel, defaultValue: true);
+
+  /// BTR Range 内存 LRU 缓存开关（默认开启，64 MiB，回拖进度条免重下，对应 MrTangLuyao #76）
+  static bool get btrRangeCache =>
+      _setting.get(SettingBoxKey.btrRangeCache, defaultValue: true);
+
+  /// BTR 自定义 CDN 节点列表（逗号/换行分隔的合法 B 站媒体域名）
+  static String get btrCustomHosts =>
+      _setting.get(SettingBoxKey.btrCustomHosts, defaultValue: '');
 
   static int get foldDepth =>
       _setting.get(SettingBoxKey.foldDepth, defaultValue: 0);

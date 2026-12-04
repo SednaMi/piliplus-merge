@@ -40,6 +40,8 @@ class _BtrQuickSettingSheetState extends State<BtrQuickSettingSheet> {
   late bool _enabled = Pref.btrEnabled;
   late int _concurrency = Pref.btrConcurrency;
   late bool _cdnRaceEnabled = Pref.btrCdnRace;
+  late bool _audioAccel = Pref.btrAudioAccel;
+  late bool _rangeCacheEnabled = Pref.btrRangeCache;
   static const List<int> _options = [4, 8, 16, 32];
   bool _busy = false;
   bool _reRacing = false;
@@ -50,10 +52,16 @@ class _BtrQuickSettingSheetState extends State<BtrQuickSettingSheet> {
     await GStorage.setting.put(SettingBoxKey.btrEnabled, _enabled);
     await GStorage.setting.put(SettingBoxKey.btrConcurrency, _concurrency);
     await GStorage.setting.put(SettingBoxKey.btrCdnRace, _cdnRaceEnabled);
+    await GStorage.setting.put(SettingBoxKey.btrAudioAccel, _audioAccel);
+    await GStorage.setting.put(SettingBoxKey.btrRangeCache, _rangeCacheEnabled);
     Pref.btrCdnRace = _cdnRaceEnabled;
     BtrProxyServer.instance.cdnRaceEnabled = _cdnRaceEnabled;
+    BtrProxyServer.instance.rangeCacheEnabled = _rangeCacheEnabled;
     if (!_cdnRaceEnabled) {
       BtrProxyServer.instance.clearAllRacerHints();
+    }
+    if (!_rangeCacheEnabled) {
+      BtrProxyServer.instance.rangeCache.clear();
     }
     if (!mounted) return;
     widget.onDone(action);
@@ -110,6 +118,26 @@ class _BtrQuickSettingSheetState extends State<BtrQuickSettingSheet> {
                     title: const Text('开启多 Range 并发拉取'),
                     subtitle: const Text('本地代理分片并发，缓解单连接限速导致的卡顿'),
                     onChanged: (value) => setState(() => _enabled = value),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    value: _audioAccel,
+                    title: const Text('音频加速'),
+                    subtitle: const Text('关闭后仅加速视频，音频走原生直连'),
+                    onChanged: _enabled
+                        ? (value) => setState(() => _audioAccel = value)
+                        : null,
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    value: _rangeCacheEnabled,
+                    title: const Text('Range 内存缓存（64MB LRU）'),
+                    subtitle: const Text('回拖进度条时直接命中内存免重下'),
+                    onChanged: _enabled
+                        ? (value) => setState(() => _rangeCacheEnabled = value)
+                        : null,
                   ),
                   const SizedBox(height: 6),
                   Text('并发上限', style: theme.textTheme.titleSmall),

@@ -558,6 +558,43 @@ abstract final class RangeCore {
     return output;
   }
 
+  static final RegExp _hostnameRegex = RegExp(
+    r'^[a-z\d](?:[a-z\d-]*[a-z\d])?(?:\.[a-z\d](?:[a-z\d-]*[a-z\d])?)+$',
+  );
+
+  /// 校验并规范化自定义 CDN 节点域名（对齐 MrTangLuyao/Bilibili-thread-ripper range-core.js:159-166）。
+  /// 仅保留合法的 B 站媒体域名，防止带签名下载地址外泄给第三方主机。
+  static String normalizeCdnHost(String value) {
+    final text = value.trim().toLowerCase();
+    if (text.isEmpty || text.length > 253) return '';
+    String host = '';
+    try {
+      final hasScheme = RegExp(r'^[a-z][a-z\d+.-]*://').hasMatch(text);
+      host = Uri.parse(hasScheme ? text : 'https://$text').host.toLowerCase();
+    } catch (_) {
+      return '';
+    }
+    if (_hostnameRegex.hasMatch(host) && _mediaHostRegex.hasMatch(host)) {
+      return host;
+    }
+    return '';
+  }
+
+  /// 解析用户输入的自定义 CDN 节点列表（支持逗号、分号、换行、空格分隔），去重并限最多 32 个。
+  static List<String> parseCustomCdnHosts(String raw) {
+    if (raw.trim().isEmpty) return const [];
+    final seen = <String>{};
+    final result = <String>[];
+    for (final part in raw.split(RegExp(r'[\s,;，；]+'))) {
+      final host = normalizeCdnHost(part);
+      if (host.isNotEmpty && seen.add(host)) {
+        result.add(host);
+        if (result.length >= 32) break;
+      }
+    }
+    return result;
+  }
+
   /// 检查是否为合法的哔哩哔哩媒体 URL
   static bool isBilibiliMediaUrl(String value) {
     try {
@@ -570,6 +607,224 @@ abstract final class RangeCore {
     } catch (_) {
       return false;
     }
+  }
+}
+
+class _RangeCachePiece {
+  final int start;
+  final int end;
+  final Uint8List bytes;
+  int used;
+
+  _RangeCachePiece({
+    required this.start,
+    required this.end,
+    required this.bytes,
+    required this.used,
+  });
+}
+
+class _RangeCacheFile {
+  final int total;
+  final List<_RangeCachePiece> pieces = <_RangeCachePiece>[];
+
+  _RangeCacheFile(this.total);
+}
+
+/// 音视频字节区间内存 LRU 缓存（移植自 MrTangLuyao/Bilibili-thread-ripper #76 createRangeCache）。
+///
+/// 移动端默认上限 64 MiB（桌面浏览器为 256 MiB）。当播放器往回拖动进度条清空自身缓冲并重新请求
+/// 同一段字节时，直接从内存命中返回，免去重复下载。
+///
+/// 特性：
+/// - 每个文件（key）内存储互不重叠、按 start 升序排列的字节片，新数据只填补空洞；
+/// - 若同一 key 的 total 发生变化（换画质/换文件），自动丢弃旧条目；
+/// - 超出容量上限时按最久未使用（LRU）逐片淘汰；
+/// - 存入与读出均做边界安全切片，避免外部复用/修改内部缓冲区。
+class BtrRangeCache {
+  static const int defaultLimitBytes = 64 * 1024 * 1024; // 64 MiB
+
+  int _limitBytes;
+  final Map<String, _RangeCacheFile> _files = <String, _RangeCacheFile>{};
+  int _size = 0;
+  int _clock = 0;
+  int _hitCount = 0;
+  int _hitBytes = 0;
+
+  BtrRangeCache({int limitBytes = defaultLimitBytes})
+      : _limitBytes = max(0, limitBytes);
+
+  int get limitBytes => _limitBytes;
+
+  set limitBytes(int value) {
+    _limitBytes = max(0, value);
+    if (_limitBytes == 0) {
+      clear();
+    } else {
+      _evict();
+    }
+  }
+
+  int get size => _size;
+  int get hitCount => _hitCount;
+  int get hitBytes => _hitBytes;
+
+  void _drop(String key) {
+    final file = _files.remove(key);
+    if (file == null) return;
+    for (final piece in file.pieces) {
+      _size -= piece.bytes.length;
+    }
+  }
+
+  void _evict() {
+    while (_size > _limitBytes) {
+      _RangeCachePiece? oldest;
+      String? ownerKey;
+      for (final entry in _files.entries) {
+        for (final piece in entry.value.pieces) {
+          if (oldest == null || piece.used < oldest.used) {
+            oldest = piece;
+            ownerKey = entry.key;
+          }
+        }
+      }
+      if (oldest == null || ownerKey == null) return;
+      final file = _files[ownerKey]!;
+      file.pieces.remove(oldest);
+      _size -= oldest.bytes.length;
+      if (file.pieces.isEmpty) {
+        _files.remove(ownerKey);
+      }
+    }
+  }
+
+  /// 精确查询闭区间 [start..end] 是否完整命中缓存；命中时返回副本与文件总长度，否则返回 null。
+  ({Uint8List bytes, int total})? get(String key, int start, int end) {
+    if (_limitBytes <= 0 || start < 0 || end < start) return null;
+    final file = _files[key];
+    if (file == null || end >= file.total) return null;
+
+    final output = Uint8List(end - start + 1);
+    final used = <_RangeCachePiece>[];
+    var at = start;
+    for (final piece in file.pieces) {
+      if (piece.end < at) continue;
+      if (piece.start > at) return null;
+      final to = min(piece.end, end);
+      final srcStart = at - piece.start;
+      final len = to - at + 1;
+      output.setRange(at - start, at - start + len, piece.bytes, srcStart);
+      used.add(piece);
+      at = to + 1;
+      if (at > end) break;
+    }
+    if (at <= end) return null;
+
+    _clock += 1;
+    for (final piece in used) {
+      piece.used = _clock;
+    }
+    _hitCount += 1;
+    _hitBytes += output.length;
+    return (bytes: output, total: file.total);
+  }
+
+  /// 查询从 [start] 开始的连续已缓存前缀（至多到 [maxEnd] 或文件末尾）。
+  /// 适用于 mpv 常见的开放式 Range（`bytes=N-`）：返回分段切片列表避免分配超大临时缓冲。
+  ({List<Uint8List> chunks, int end, int total})? getContiguousPrefix(
+    String key,
+    int start, [
+    int? maxEnd,
+  ]) {
+    if (_limitBytes <= 0 || start < 0) return null;
+    final file = _files[key];
+    if (file == null || start >= file.total) return null;
+
+    final limitEnd =
+        maxEnd != null ? min(maxEnd, file.total - 1) : file.total - 1;
+    if (limitEnd < start) return null;
+
+    final chunks = <Uint8List>[];
+    final used = <_RangeCachePiece>[];
+    var at = start;
+    for (final piece in file.pieces) {
+      if (piece.end < at) continue;
+      if (piece.start > at) break;
+      final to = min(piece.end, limitEnd);
+      final srcStart = at - piece.start;
+      final srcEnd = to - piece.start + 1;
+      chunks.add(Uint8List.sublistView(piece.bytes, srcStart, srcEnd));
+      used.add(piece);
+      at = to + 1;
+      if (at > limitEnd) break;
+    }
+    if (chunks.isEmpty) return null;
+
+    _clock += 1;
+    for (final piece in used) {
+      piece.used = _clock;
+    }
+    final coveredEnd = at - 1;
+    _hitCount += 1;
+    _hitBytes += coveredEnd - start + 1;
+    return (chunks: chunks, end: coveredEnd, total: file.total);
+  }
+
+  /// 写入从 [start] 开始的字节数据（自动跳过已缓存重叠区间，超限按 LRU 淘汰）。
+  void put(String key, int start, Uint8List bytes, int total) {
+    if (_limitBytes <= 0 ||
+        bytes.isEmpty ||
+        bytes.length > _limitBytes ||
+        start < 0 ||
+        total <= 0) {
+      return;
+    }
+    final end = start + bytes.length - 1;
+    if (end >= total) return;
+
+    var file = _files[key];
+    if (file != null && file.total != total) {
+      _drop(key);
+      file = null;
+    }
+    file ??= _files.putIfAbsent(key, () => _RangeCacheFile(total));
+
+    _clock += 1;
+    final gaps = <(int, int)>[];
+    var at = start;
+    for (final piece in file.pieces) {
+      if (piece.end < at) continue;
+      if (piece.start > end) break;
+      if (piece.start > at) {
+        gaps.add((at, piece.start - 1));
+      }
+      at = max(at, piece.end + 1);
+      if (at > end) break;
+    }
+    if (at <= end) {
+      gaps.add((at, end));
+    }
+    if (gaps.isEmpty) return;
+
+    for (final gap in gaps) {
+      final from = gap.$1;
+      final to = gap.$2;
+      final copy = Uint8List.fromList(
+        bytes.sublist(from - start, to - start + 1),
+      );
+      file.pieces.add(
+        _RangeCachePiece(start: from, end: to, bytes: copy, used: _clock),
+      );
+      _size += copy.length;
+    }
+    file.pieces.sort((a, b) => a.start.compareTo(b.start));
+    _evict();
+  }
+
+  void clear() {
+    _files.clear();
+    _size = 0;
   }
 }
 

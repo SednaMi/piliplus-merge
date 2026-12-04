@@ -1299,16 +1299,22 @@ class MultiRangeDownloader {
       );
     }
 
-    // 启动测速：大陆组与海外组各测一批（每组最多 4 个候选、样本 64KB，整体时间上限约 1.5 秒）
-    final mainlandCandidates = pool.mainlandProbeCandidates;
-    final overseasCandidates = pool.overseasProbeCandidates;
-
+    // 启动测速：自定义组只测自定义节点；否则大陆组与海外组各测一批（每组最多 4 个候选、样本 64KB，整体时间上限约 1.5 秒）
     final batches = <({CdnGroup group, List<String> urls})>[];
-    if (mainlandCandidates.isNotEmpty) {
-      batches.add((group: CdnGroup.mainland, urls: mainlandCandidates));
-    }
-    if (overseasCandidates.isNotEmpty) {
-      batches.add((group: CdnGroup.overseas, urls: overseasCandidates));
+    if (pool.preferredGroup == CdnGroup.custom && pool.customHosts.isNotEmpty) {
+      final customCandidates = pool.customProbeCandidates;
+      if (customCandidates.isNotEmpty) {
+        batches.add((group: CdnGroup.custom, urls: customCandidates));
+      }
+    } else {
+      final mainlandCandidates = pool.mainlandProbeCandidates;
+      final overseasCandidates = pool.overseasProbeCandidates;
+      if (mainlandCandidates.isNotEmpty) {
+        batches.add((group: CdnGroup.mainland, urls: mainlandCandidates));
+      }
+      if (overseasCandidates.isNotEmpty) {
+        batches.add((group: CdnGroup.overseas, urls: overseasCandidates));
+      }
     }
 
     final probeStopwatch = Stopwatch()..start();
@@ -1512,10 +1518,19 @@ class MultiRangeDownloader {
     // 若用户在设置里手动指定了分组（对应官方「CDN 模式」），优先服从用户。
     final pinned = pool.preferredGroup;
     if (pinned != null) {
-      pool.selectGroup(pinned);
+      final effectivePinned =
+          (pinned == CdnGroup.custom && pool.customHosts.isEmpty)
+              ? CdnGroup.mainland
+              : pinned;
+      pool.selectGroup(effectivePinned);
+      final pinnedLabel = switch (effectivePinned) {
+        CdnGroup.custom => '自定义组',
+        CdnGroup.overseas => '海外组',
+        CdnGroup.mainland => '大陆组',
+      };
       BtrLog.rateLimitedLog(
         'group_pinned',
-        '[BTR] 节点分组（用户在设置里指定）: ${pinned == CdnGroup.mainland ? "大陆组" : "海外组"}',
+        '[BTR] 节点分组（用户在设置里指定）: $pinnedLabel',
       );
     } else if (overseasMaxBps > mainlandMaxBps) {
       pool.selectGroup(CdnGroup.overseas);
@@ -1569,10 +1584,15 @@ class MultiRangeDownloader {
       }
       summary.add('${BtrLog.shortNodeName(u)}=$speedText${isDead ? '(dead)' : ''}');
     }
+    final activeGroupLabel = switch (pool.activeGroup) {
+      CdnGroup.custom => '自定义组',
+      CdnGroup.overseas => '海外组',
+      CdnGroup.mainland => '大陆组',
+    };
     BtrLog.rateLimitedLog(
       'speed_test',
       '[BTR] 节点测速 候选 ${summary.join(' ')}（MB/s，样本 ${(headLength / 1024).round()}KB/节点，'
-      '优选=${pool.activeGroup == CdnGroup.overseas ? "海外组" : "大陆组"}，'
+      '优选=$activeGroupLabel，'
       '胜出=${BtrLog.hostOf(chosenWinningUrl)}）',
     );
 

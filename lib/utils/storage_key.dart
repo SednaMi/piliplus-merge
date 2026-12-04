@@ -35,7 +35,10 @@ abstract final class SettingBoxKey {
       btrEnabled = 'btrEnabled',
       btrConcurrency = 'btrConcurrency',
       btrGroup = 'btrGroup',
-      btrCdnRace = 'btrCdnRace';
+      btrCdnRace = 'btrCdnRace',
+      btrAudioAccel = 'btrAudioAccel',
+      btrRangeCache = 'btrRangeCache',
+      btrCustomHosts = 'btrCustomHosts';
 
   static const String enableVerticalExpand = 'enableVerticalExpand',
       feedBackEnable = 'feedBackEnable',
