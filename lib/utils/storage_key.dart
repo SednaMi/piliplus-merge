@@ -38,7 +38,8 @@ abstract final class SettingBoxKey {
       btrCdnRace = 'btrCdnRace',
       btrAudioAccel = 'btrAudioAccel',
       btrRangeCache = 'btrRangeCache',
-      btrCustomHosts = 'btrCustomHosts';
+      btrCustomHosts = 'btrCustomHosts',
+      showImageViewProgress = 'showImageViewProgress';
 
   static const String enableVerticalExpand = 'enableVerticalExpand',
       feedBackEnable = 'feedBackEnable',
@@ -145,7 +146,7 @@ abstract final class SettingBoxKey {
       banWordForDyn = 'banWordForDyn',
       enableLog = 'enableLog',
       memberTab = 'memberTab',
-      dynamicDetailRatio = 'dynamicDetailRatio',
+      dynamicDetailRatioV2 = 'dynamicDetailRatioV2',
       directExitOnBack = 'directExitOnBack',
       quickFavId = 'quickFavId',
       showFsScreenshotBtn = 'showFsScreenshotBtn',
@@ -154,6 +155,7 @@ abstract final class SettingBoxKey {
       showMemberShop = 'showMemberShop',
       enablePlayAll = 'enablePlayAll',
       enableTapDm = 'enableTapDm',
+      enableTwoFingerDoubleTapDm = 'enableTwoFingerDoubleTapDm',
       setSystemBrightness = 'setSystemBrightness',
       downloadPath = 'downloadPath',
       cachePlayInfo = 'cachePlayInfo',

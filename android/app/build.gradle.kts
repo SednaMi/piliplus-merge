@@ -31,7 +31,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.aritxonly.hyperpiliplus"
+        applicationId = "com.sednami.piliplus"
         // Deadliner's original soft-glass bar uses miuix-blur, whose Android
         // RuntimeShader path has an API 33 baseline.
         minSdk = maxOf(flutter.minSdkVersion, 33)

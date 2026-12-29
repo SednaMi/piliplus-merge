@@ -85,7 +85,7 @@ void main() {
             child: Align(
               alignment: Alignment.topLeft,
               child: AppBarAni(
-                controller: controller,
+                toolbarAnimCtr: controller,
                 isTop: true,
                 isFullScreen: false,
                 removeSafeArea: false,

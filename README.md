@@ -29,7 +29,7 @@
 >
 > | 来源 | 提供了什么 | 对应提交 |
 > |---|---|---|
-> | [bggRGjQaUbCoE/PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) | 主体功能（上游官方） | `2.2.1` / `217fb54f5` |
+> | [bggRGjQaUbCoE/PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) | 主体功能（上游官方） | `2.2.2` / `e494ec5f4` |
 > | [AritxOnly/Hyper-PiliPlus](https://github.com/AritxOnly/Hyper-PiliPlus) | Hyper UI 定制（Miuix 组件、柔光玻璃底栏、共享转场） | `0d08dd25b` |
 > | [MrTangLuyao/Bilibili-thread-ripper](https://github.com/MrTangLuyao/Bilibili-thread-ripper) | BTR 多 Range 并发加速（Dart 本地代理独立移植，早期底座源自 `nishuodedui1145-del/PiliPlus`，现直接跟进原上游） | `v2026.12.1.1` / `8e7e7e6` |
 >
@@ -41,12 +41,13 @@
 
 | 项目 | 值 |
 |---|---|
-| 版本名 | `2.2.1.3`（四段式：上游三段 + 本分支修订号） |
-| versionCode | `20200103` |
-| 包名 | `com.aritxonly.hyperpiliplus.btr` |
+| 版本名 | `2.2.2.0`（四段式：上游三段 + 本分支修订号） |
+| versionCode | `20200200` |
+| 包名 | `com.sednami.piliplus.btr` |
 | 应用名 | PiliPlus BTR |
-| 基于上游 | PiliPlus `2.2.1` |
-| Flutter | 3.47.4（带项目补丁，非原版 SDK） |
+| 基于上游 | PiliPlus `2.2.2` (`e494ec5f4`) |
+| Flutter | 3.50.4（带项目补丁，非原版 SDK） |
+| 签名证书 SHA-256 | `AF:E6:D0:5F:E3:FA:08:FF:87:B1:61:B7:06:9A:EB:47:27:9C:8A:F2:52:91:D2:C7:BA:A1:77:B3:3B:79:54:48` |
 
 四段式版本号是为了让「同一上游版本下的本分支多次修订」能覆盖安装又互不混淆：上游升级时前三位跟上游、第四位重置为 0；本分支自己的修复递增第四位（`2.2.1.0 → 2.2.1.1 → …`）。
 

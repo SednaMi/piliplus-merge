@@ -9,6 +9,7 @@ import 'package:PiliPlus/grpc/bilibili/app/listener/v1.pbenum.dart'
 import 'package:PiliPlus/http/search.dart';
 import 'package:PiliPlus/models/common/fav_type.dart';
 import 'package:PiliPlus/models/common/video/source_type.dart';
+import 'package:PiliPlus/models_new/video/video_detail/dimension.dart';
 import 'package:PiliPlus/pages/article/view.dart';
 import 'package:PiliPlus/pages/audio/view.dart';
 import 'package:PiliPlus/pages/dynamics/widgets/vote.dart';
@@ -185,6 +186,7 @@ abstract final class PiliScheme {
                   off: off,
                   rootRpId: rootRpId,
                   secondRpId: secondRpId,
+                  dimension: null,
                 );
               } else {
                 videoPush(
@@ -212,7 +214,7 @@ abstract final class PiliScheme {
                 bvid: videoId.bvid ?? IdUtils.av2bv(videoId.aid!),
                 cid: cid,
                 progress: _videoProgress(queryParameters),
-                isVertical: true,
+                dimension: Dimension(width: 9, height: 16),
                 off: off,
               );
             } else {
@@ -432,7 +434,7 @@ abstract final class PiliScheme {
             Get.to(
               SimpleScaffold(
                 appBar: AppBar(title: const Text('直播')),
-                body: const ViewSafeArea(child: LivePage()),
+                body: const ViewSafeArea.horizontal(child: LivePage()),
               ),
             );
             return true;
@@ -440,7 +442,7 @@ abstract final class PiliScheme {
             Get.to(
               SimpleScaffold(
                 appBar: AppBar(title: const Text('排行榜')),
-                body: const ViewSafeArea(child: RankPage()),
+                body: const ViewSafeArea.horizontal(child: RankPage()),
               ),
             );
             return true;
@@ -499,6 +501,7 @@ abstract final class PiliScheme {
   }
 
   static const b23_tv = 'b23.tv';
+  static const bili2233_cn = 'bili2233.cn';
   static const bilibili = 'bilibili.com';
   static const bilibili_m = 'm.$bilibili';
   static const bilibili_t = 't.$bilibili';
@@ -524,13 +527,15 @@ abstract final class PiliScheme {
       }
     }
 
-    if (!host.contains(bilibili) && !host.contains(b23_tv)) {
+    late final redirect = host.contains(b23_tv) || host.contains(bili2233_cn);
+
+    if (!host.contains(bilibili) && !redirect) {
       launchURL();
       return false;
     }
 
     // redirect
-    if (host.contains(b23_tv)) {
+    if (redirect) {
       String? redirectUrl = await UrlUtils.parseRedirectUrl(uri.toString());
       if (redirectUrl != null) {
         uri = Uri.parse(redirectUrl);
@@ -994,7 +999,6 @@ abstract final class PiliScheme {
           progress: progress,
           off: off,
           dimension: res!.dimension,
-          isVertical: isVertical,
           rootRpId: rootRpId,
           secondRpId: secondRpId,
         );

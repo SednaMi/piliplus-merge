@@ -83,53 +83,7 @@ class _VideoCardHState extends State<VideoCardH> {
                 onSecondaryTap: PlatformUtils.isMobile ? null : onLongPress,
                 onTap: onTap != null
                     ? () => onTap!(_heroTag)
-                    : () async {
-                        if (videoItem.isPugv ?? false) {
-                          PageUtils.viewPugv(
-                            seasonId: videoItem.seasonId,
-                            heroTag: _heroTag,
-                          );
-                          return;
-                        }
-
-                        if (videoItem.isLive ?? false) {
-                          if (videoItem.roomId case final roomId?) {
-                            PageUtils.toLiveRoom(roomId);
-                          }
-                          return;
-                        }
-
-                        if (videoItem.redirectUrl?.isNotEmpty == true &&
-                            PageUtils.viewPgcFromUri(
-                              videoItem.redirectUrl!,
-                              heroTag: _heroTag,
-                            )) {
-                          return;
-                        }
-
-                        int? cid = videoItem.cid;
-                        Dimension? dimension = videoItem.dimension;
-                        if (cid == null) {
-                          if (await SearchHttp.ab2cWithDimension(
-                                aid: videoItem.aid,
-                                bvid: videoItem.bvid,
-                              )
-                              case final res?) {
-                            cid = res.cid;
-                            dimension = res.dimension;
-                          }
-                        }
-                        if (cid != null) {
-                          PageUtils.toVideoPage(
-                            bvid: videoItem.bvid,
-                            cid: cid,
-                            cover: videoItem.cover,
-                            title: videoItem.title,
-                            dimension: dimension,
-                            heroTag: _heroTag,
-                          );
-                        }
-                      },
+                    : () => pushVideoH(videoItem, heroTag: _heroTag),
                 child: Padding(
                   padding: const .symmetric(
                     horizontal: Style.safeSpace,
@@ -307,9 +261,12 @@ class _VideoCardHState extends State<VideoCardH> {
 /// Some non-card entry points (for example, search user results) reuse the
 /// horizontal-card navigation behavior but intentionally do not participate in
 /// the Hero transition.
-Future<void> pushVideoH(HorizontalVideoModel videoItem) async {
+Future<void> pushVideoH(
+  HorizontalVideoModel videoItem, {
+  String? heroTag,
+}) async {
   if (videoItem.isPugv ?? false) {
-    PageUtils.viewPugv(seasonId: videoItem.seasonId);
+    PageUtils.viewPugv(seasonId: videoItem.seasonId, heroTag: heroTag);
     return;
   }
 
@@ -321,7 +278,7 @@ Future<void> pushVideoH(HorizontalVideoModel videoItem) async {
   }
 
   if (videoItem.redirectUrl?.isNotEmpty == true &&
-      PageUtils.viewPgcFromUri(videoItem.redirectUrl!)) {
+      PageUtils.viewPgcFromUri(videoItem.redirectUrl!, heroTag: heroTag)) {
     return;
   }
 
@@ -344,6 +301,7 @@ Future<void> pushVideoH(HorizontalVideoModel videoItem) async {
       cover: videoItem.cover,
       title: videoItem.title,
       dimension: dimension,
+      heroTag: heroTag,
     );
   }
 }

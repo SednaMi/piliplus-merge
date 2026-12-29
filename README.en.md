@@ -29,9 +29,9 @@
 >
 > | Source | What it provides | Commit |
 > |---|---|---|
-> | [bggRGjQaUbCoE/PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) | Main features (upstream) | `2.2.1` / `217fb54f5` |
+> | [bggRGjQaUbCoE/PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) | Main features (upstream) | `2.2.2` / `e494ec5f4` |
 > | [AritxOnly/Hyper-PiliPlus](https://github.com/AritxOnly/Hyper-PiliPlus) | Hyper UI (Miuix widgets, glass tab bar, shared transitions) | `0d08dd25b` |
-> | [nishuodedui1145-del/PiliPlus](https://github.com/nishuodedui1145-del/PiliPlus) | BTR multi-range download acceleration | `e133cd90f` |
+> | [MrTangLuyao/Bilibili-thread-ripper](https://github.com/MrTangLuyao/Bilibili-thread-ripper) | BTR multi-range download acceleration (Dart local proxy port) | `v2026.12.1.1` / `8e7e7e6` |
 >
 > For the official version, official documentation and official updates, go to the **[upstream repository](https://github.com/bggRGjQaUbCoE/PiliPlus)**.
 
@@ -41,12 +41,13 @@
 
 | Item | Value |
 |---|---|
-| Version name | `2.2.1.0` (four parts: upstream three + this branch's revision) |
-| versionCode | `20200100` |
-| Package | `com.aritxonly.hyperpiliplus.btr` |
+| Version name | `2.2.2.0` (four parts: upstream three + this branch's revision) |
+| versionCode | `20200200` |
+| Package | `com.sednami.piliplus.btr` |
 | App name | PiliPlus BTR |
-| Based on upstream | PiliPlus `2.2.1` |
-| Flutter | 3.47.4 (patched, not stock SDK) |
+| Based on upstream | PiliPlus `2.2.2` (`e494ec5f4`) |
+| Flutter | 3.50.4 (patched, not stock SDK) |
+| Release cert SHA-256 | `AF:E6:D0:5F:E3:FA:08:FF:87:B1:61:B7:06:9A:EB:47:27:9C:8A:F2:52:91:D2:C7:BA:A1:77:B3:3B:79:54:48` |
 
 The four-part version lets this branch ship its own revisions on top of the same upstream release while still upgrading in place: the first three parts follow upstream and the revision resets to 0 on every upstream bump, then increments for our own fixes (`2.2.1.0 → 2.2.1.1 → …`).
 

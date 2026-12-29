@@ -39,13 +39,14 @@ class _ColorSelectPageState extends State<ColorSelectPage> {
 
   @override
   Widget build(BuildContext context) {
+    final padding = MediaQuery.viewPaddingOf(context).copyWith(
+      top: 0,
+      bottom: 0,
+    );
     final titleStyle = theme.textTheme.titleMedium!;
     final subTitleStyle = theme.textTheme.labelMedium!.copyWith(
       color: theme.colorScheme.outline,
     );
-    final padding = MediaQuery.viewPaddingOf(
-      context,
-    ).copyWith(top: 0, bottom: 0);
     return SimpleScaffold(
       appBar: AppBar(title: const Text('选择应用主题')),
       body: ListView(
@@ -244,7 +245,7 @@ class _Preview extends StatelessWidget {
       child: IgnorePointer(
         child: Center(
           child: ConstrainedBox(
-            constraints: const .new(maxWidth: 380),
+            constraints: const .new(maxWidth: 420),
             child: child,
           ),
         ),

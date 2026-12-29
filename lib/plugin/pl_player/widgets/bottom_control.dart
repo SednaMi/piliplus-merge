@@ -14,17 +14,15 @@ import 'package:material_ui/material_ui.dart';
 class BottomControl extends StatelessWidget {
   const BottomControl({
     super.key,
-    required this.maxWidth,
     required this.isFullScreen,
-    required this.animCtr,
+    required this.toolbarAnimCtr,
     required this.controller,
     required this.buildBottomControl,
     required this.videoDetailController,
   });
 
-  final double maxWidth;
   final bool isFullScreen;
-  final AnimationController animCtr;
+  final AnimationController toolbarAnimCtr;
   final PlPlayerController controller;
   final Widget Function(Widget progress, PlayerControlLayout layout)
   buildBottomControl;
@@ -54,7 +52,7 @@ class BottomControl extends StatelessWidget {
   }
 
   void _onHover(double dx, int seconds) {
-    if (animCtr.isAnimating) return;
+    if (toolbarAnimCtr.isAnimating) return;
     if (controller.isSeeking.rawValue) return;
     controller
       ..hoverDx = dx
