@@ -925,6 +925,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       if (plPlayerController.isFileSource || anySeason) .skip,
     ];
 
+    final isWide = MediaQuery.sizeOf(context).width >= 500;
     final List<BottomControlType> userSpecifyItemRight = [
       if (isNotFileSource && plPlayerController.showDmChart) .dmChart,
       if (plPlayerController.isAnim) .superResolution,
@@ -933,7 +934,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
       if (compact ||
           isFullScreen ||
           plPlayerController.isDesktopPip ||
-          maxWidth >= 500)
+          isWide)
         .fit,
       if (isNotFileSource) .aiTranslate,
       .subtitle,
@@ -942,7 +943,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
           (compact ||
               isFullScreen ||
               plPlayerController.isDesktopPip ||
-              maxWidth >= 500))
+              isWide))
         .qa,
       if (!plPlayerController.isDesktopPip) .fullscreen,
     ];
@@ -1725,11 +1726,6 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
                 children: [
                   AppBarAni(
                     isTop: true,
-                    // 直播间不注入 videoDetailController，退化为按视口方向判断，
-                    // 与点播页 isPortrait = maxHeight >= maxWidth 的语义保持一致。
-                    topSafeArea:
-                        (vod?.isPortrait ?? maxHeight >= maxWidth) &&
-                        !isFullScreen,
                     toolbarAnimCtr: toolbarAnimCtr,
                     isFullScreen: isFullScreen,
                     removeSafeArea: plPlayerController.removeSafeArea,
@@ -1760,7 +1756,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
                           buildBottomControl: (progress, layout) =>
                               buildBottomControl(
                                 _vodController,
-                                maxWidth > maxHeight,
+                                !MediaQuery.isPortraitOf(context),
                                 progress,
                                 layout,
                               ),

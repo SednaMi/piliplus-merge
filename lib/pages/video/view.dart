@@ -691,7 +691,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
       return Stack(
         children: [
           Positioned(
-            top: isPortrait ? padding.top : 0,
+            top: 0,
             left: 0,
             right: 0,
             height: kToolbarHeight,
